@@ -54,3 +54,15 @@ assert.equal(canDisplayPanel("assembled",true,"case",true),true);
 for(const mode of modes) assert.ok(modeDescription(mode,false).length>20);
 assert.ok(modeDescription("assembled",true).includes("Isolamento"));
 console.log("Visual Engine inspection controls: isolation, X-ray, glass picking, and panel cases passed.");
+
+const { inspectionLoop, keepInspectionCamera } = load("app/roadmap-lab/visual-mode-rules.ts");
+for (const mode of ["assembled", "xray", "exploded"]) {
+  assert.equal(inspectionLoop(mode, false), "demand");
+  assert.equal(inspectionLoop(mode, true), "always", "Guide arrivals require continuous animation");
+}
+assert.equal(inspectionLoop("airflow", false), "always");
+assert.ok(keepInspectionCamera("assembled", "xray"));
+assert.ok(keepInspectionCamera("xray", "assembled"));
+assert.ok(!keepInspectionCamera("exploded", "assembled"));
+assert.ok(!keepInspectionCamera("xray", "exploded"));
+console.log("Inspection rendering and camera transition checks passed.");

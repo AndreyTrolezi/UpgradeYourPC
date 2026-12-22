@@ -33,10 +33,19 @@ export function canDisplayPanel(mode: VisualMode, isolate: boolean, selected: Vi
   return enabled && mode !== "xray" && mode !== "exploded" && (!isolate || selected === "case");
 }
 
+// OrbitControls invalidates on movement. Only the tutorial animates part arrivals.
+export function inspectionLoop(mode: VisualMode, guiding: boolean) {
+  return guiding || mode === "airflow" ? "always" : "demand";
+}
+
+export function keepInspectionCamera(from: VisualMode, to: VisualMode) {
+  return (from === "assembled" || from === "xray") && (to === "assembled" || to === "xray");
+}
+
 export function modeDescription(mode: VisualMode, isolate: boolean): string {
   if (isolate) return "Isolamento ativo: apenas a peça selecionada deve aparecer. Desative a opção para ver a montagem completa.";
-  if (mode === "xray") return "Raio-X: a peça selecionada fica sólida e destacada; as outras aparecem como sombras transparentes. Selecione outra peça nos botões abaixo para inspecioná-la.";
-  if (mode === "exploded") return "Vista explodida: componentes separados fora do gabinete. Ajuste a distância e siga as linhas pontilhadas até os pontos de instalação.";
+  if (mode === "xray") return "Use os botões abaixo para inspecionar outra peça sem perder o ângulo da câmera.";
+  if (mode === "exploded") return "Siga a linha azul até o ponto de encaixe da peça selecionada. As linhas tracejadas indicam os demais encaixes.";
   if (mode === "airflow") return "Fluxo ilustrativo: setas azuis representam entrada de ar e laranjas representam exaustão.";
   return "Montagem reunida: selecione uma peça na cena ou nos controles abaixo.";
 }

@@ -12,7 +12,7 @@ import { Focus, Maximize, Minus, Plus, Ruler } from "lucide-react";
 import type { Group } from "three";
 import { assemblyGuideSteps, visibleAssemblyPart, type AssemblyGuideStep, type AssemblyPart, type AssemblyStepId } from "@/app/lib/assembly-guide";
 import { AssemblyGuideControls } from "@/app/roadmap-lab/assembly-guide-controls";
-import { canDisplayPanel, modeDescription, presentPart, type VisualMode } from "@/app/roadmap-lab/visual-mode-rules";
+import { canDisplayPanel, inspectionLoop, keepInspectionCamera, modeDescription, presentPart, type VisualMode } from "@/app/roadmap-lab/visual-mode-rules";
 
 type PartId = "case" | "motherboard" | "gpu" | "cooler" | "ram" | "psu";
 type Mode = VisualMode;
@@ -37,8 +37,10 @@ function BoxPart({ id, position, size, color, selected, isolate, xray, onPick, o
   return <mesh userData={{part:id}} position={position} castShadow={presentation.depthWrite} receiveShadow
     onClick={presentation.pickable ? (e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); if(e.delta < 5) onPick(id); } : undefined}>
     <boxGeometry args={size}/>
-    <meshStandardMaterial color={color} emissive={selected===id && color!=="#ff334d" ? "#064459" : "#000000"} metalness={metallic} roughness={.52}
-      transparent={presentation.opacity < 1} opacity={presentation.opacity} depthWrite={presentation.depthWrite}/>
+    {xray && selected !== id
+      ? <meshBasicMaterial color="#829bb6" transparent opacity={presentation.opacity} depthWrite={false}/>
+      : <meshStandardMaterial color={color} emissive={selected===id && color!=="#ff334d" ? "#064459" : "#000000"} metalness={metallic} roughness={.52}
+      transparent={presentation.opacity < 1} opacity={presentation.opacity} depthWrite={presentation.depthWrite}/>}
     {selected === id && outline && <Edges color="#67e8f9" threshold={18}/>}
   </mesh>;
 }
@@ -47,7 +49,9 @@ function Fan({ id, position, rotation = [0,0,0], scale = 1, visual }: {
 }) {
   const presentation = presentPart(id, visual.selected, visual.xray ? "xray" : "assembled", visual.isolate);
   if (!presentation.visible) return null;
-  const material = (color: string) => <meshStandardMaterial color={color} metalness={.45} roughness={.35}
+  const material = (color: string) => visual.xray && visual.selected !== id
+    ? <meshBasicMaterial color="#829bb6" transparent opacity={presentation.opacity} depthWrite={false}/>
+    : <meshStandardMaterial color={color} metalness={.45} roughness={.35}
     transparent={presentation.opacity < 1} opacity={presentation.opacity} depthWrite={presentation.depthWrite}/>;
   return <group userData={{part:id}} position={position} rotation={rotation} scale={scale}
     onClick={presentation.pickable ? (e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); if(e.delta < 5) visual.onPick(id); } : undefined}>
@@ -121,7 +125,10 @@ function Cooler({ visual, exploded, strength }: { visual: VisualProps; exploded:
   const b = (pos: Point3,size: Point3,color: string) => <BoxPart key={pos.join(":")} {...visual} id="cooler" position={pos} size={size} color={color} metallic={.84}/>;
   return <group position={placed(ANCHORS.cpuSocket,exploded,EXPLODED.cpu,strength)}>
     {b([0,0,.18],[.70,.76,.31],"#475569")}
-    {Array.from({length:13},(_,i)=>b([0,0,.19+i*.031],[.80,.86,.016],"#94a3b8"))}
+    {/* Overlapping transparent fins would obscure the part behind them. */}
+    {visual.xray && visual.selected !== "cooler"
+      ? b([0,0,.376],[.80,.86,.388],"#94a3b8")
+      : Array.from({length:13},(_,i)=>b([0,0,.19+i*.031],[.80,.86,.016],"#94a3b8"))}
     {[-.25,0,.25].map(x=>b([x,0,.44],[.042,.98,.042],"#d6aa65"))}
     <Fan id="cooler" position={[0,0,.69]} scale={.90} visual={visual}/>
   </group>;
@@ -186,8 +193,8 @@ function Airflow() {
   </group>;
 }
 
-function ExplodedGuides({ strength, gpuAvailable }: { strength: number; gpuAvailable: boolean }) {
-  const guides: Array<{ id: string; start: Point3; offset: Point3 }> = [
+function ExplodedGuides({ strength, gpuAvailable, selected }: { strength: number; gpuAvailable: boolean; selected: PartId }) {
+  const guides: Array<{ id: PartId; start: Point3; offset: Point3 }> = [
     { id: "motherboard", start: ANCHORS.motherboard, offset: EXPLODED.motherboard },
     { id: "cooler", start: ANCHORS.cpuSocket, offset: EXPLODED.cpu },
     { id: "ram", start: ANCHORS.ramA2, offset: EXPLODED.memory },
@@ -195,14 +202,18 @@ function ExplodedGuides({ strength, gpuAvailable }: { strength: number; gpuAvail
     { id: "psu", start: ANCHORS.psuBay, offset: EXPLODED.psu },
   ];
   return <group>
-    {guides.filter(g => gpuAvailable || g.id !== "gpu").map(g => <group key={g.id}>
-      <Line points={[g.start,placed(g.start,true,g.offset,strength)]} color="#67e8f9"
-        dashed dashSize={.10} gapSize={.09} lineWidth={1.6}/>
-      <mesh position={g.start}>
-        <sphereGeometry args={[.045,10,10]}/>
-        <meshBasicMaterial color="#67e8f9" depthTest={false}/>
-      </mesh>
-    </group>)}
+    {guides.filter(g => gpuAvailable || g.id !== "gpu").map(g => {
+      const active = g.id === selected;
+      const color = active ? "#22d3ee" : "#829bb6";
+      return <group key={g.id}>
+        <Line points={[g.start,placed(g.start,true,g.offset,strength)]} color={color}
+          dashed={!active} dashSize={.10} gapSize={.09} lineWidth={active ? 2.8 : 1.2}/>
+        <mesh position={g.start} renderOrder={active ? 2 : 1}>
+          <sphereGeometry args={[active ? .085 : .04,12,12]}/>
+          <meshBasicMaterial color={color} depthTest={false} depthWrite={false}/>
+        </mesh>
+      </group>;
+    })}
   </group>;
 }
 
@@ -211,7 +222,7 @@ function CaseOutline({ visual, faint }: { visual: VisualProps; faint: boolean })
   return <mesh userData={{part:"case"}} position={[0,0,0]}>
     <boxGeometry args={[SHOWCASE.width, SHOWCASE.height, SHOWCASE.depth]}/>
     <meshBasicMaterial color="#0d1629" transparent opacity={0} depthWrite={false}/>
-    <Edges color={visual.selected==="case" ? "#67e8f9" : (faint ? "#334155" : "#64748b")} threshold={15}/>
+    <Edges color={visual.selected==="case" ? "#67e8f9" : (faint ? "#526781" : "#64748b")} threshold={15}/>
   </mesh>;
 }
 
@@ -251,6 +262,8 @@ function Scene({ selected, onPick, mode, isolate, panel, shroud, gpu, fit, stren
   const exploded=mode==="exploded";
   const visual:VisualProps={selected,isolate,xray:mode==="xray",onPick};
   return <>
+    {!guideStep && mode!=="airflow" &&
+      <directionalLight position={[2,2,5]} intensity={2.1} color="#e0f2fe"/>}
     <ambientLight intensity={1.15}/>
     <hemisphereLight args={["#a5d8ff","#172033",1.05]}/>
     <directionalLight position={[4,8,7]} intensity={2.0} castShadow shadow-mapSize-width={1024} shadow-mapSize-height={1024}/>
@@ -280,9 +293,11 @@ function Scene({ selected, onPick, mode, isolate, panel, shroud, gpu, fit, stren
       </GuideArrival>}
     {!exploded && ANCHORS.frontFans.map((p,i)=><Fan key={i} id="case" position={p} rotation={[0,-Math.PI/2,0]} scale={FRONT_FAN_SCALE} visual={visual}/>)}
     {!exploded && <Fan id="case" position={ANCHORS.rearFan} rotation={[0,Math.PI/2,0]} scale={.78} visual={visual}/>}
-    {mode==="exploded" && !isolate && <ExplodedGuides strength={strength} gpuAvailable={Boolean(gpu)}/>}
+    {mode==="exploded" && !isolate && <ExplodedGuides selected={selected} strength={strength} gpuAvailable={Boolean(gpu)}/>}
     {mode==="airflow" && !isolate && <Airflow/>}
-    <gridHelper args={[20,20,"#475569","#1e293b"]} position={[0,exploded ? -5.35 : -2.26,0]}/>
+    {mode!=="xray" && <gridHelper args={[20,20,"#475569","#1e293b"]}
+      material-transparent material-depthWrite={false} material-opacity={guideStep || mode==="airflow" ? 1 : exploded ? .22 : .55}
+      position={[0,exploded ? -5.35 : -2.26,0]}/>}
   </>;
 }
 
@@ -341,6 +356,7 @@ export function VisualEnginePro({ gpu, chassis, cooler }: { gpu?: Part; chassis?
   const switchMode = (next: Mode) => {
     setGuideActive(false);
     setMode(next);
+    if (!guideActive && keepInspectionCamera(mode,next)) return;
     if (next==="exploded") cameraView([10,6.2,17.4]);
     else cameraView([5.8,3.3,7.2]);
   };
@@ -405,7 +421,9 @@ export function VisualEnginePro({ gpu, chassis, cooler }: { gpu?: Part; chassis?
         Iniciar montagem guiada
       </button>}
     </div>
-    {!guideActive && <p className="text-sm text-sky-200" role="status">{modeDescription(mode,isolate)}</p>}
+    {!guideActive && <p className="text-sm text-sky-200" role="status">{!isolate && mode==="exploded" && selected==="case"
+      ? "O contorno azul indica o gabinete. Selecione uma peça para destacar o encaixe."
+      : modeDescription(mode,isolate)}</p>}
     {mode==="exploded" && <div className="flex flex-wrap items-center gap-3 text-sm">
       <label htmlFor="explosion-strength" className="font-medium text-slate-200">Separação das peças</label>
       <input id="explosion-strength" type="range" min="1" max="1.6" step="0.1" value={explosionStrength}
@@ -418,10 +436,10 @@ export function VisualEnginePro({ gpu, chassis, cooler }: { gpu?: Part; chassis?
       <button type="button" onClick={()=>cameraView([10,6.2,17.4])}
         className="rounded-md border border-slate-700 px-3 py-1.5 hover:border-cyan-400">Enquadrar peças</button>
     </div>}
-    {mode==="xray" && <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
-      <span className="rounded-md border border-cyan-800 px-2 py-1 text-cyan-200">Sólido: peça selecionada</span>
-      <span className="rounded-md border border-slate-700 px-2 py-1">Translúcido: outras peças</span>
-      <span className="rounded-md border border-slate-700 px-2 py-1">Linhas: gabinete</span>
+    {mode==="xray" && !isolate && <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+      <span className="rounded-md border border-cyan-800 px-2 py-1 text-cyan-200">{selected==="case" ? "Gabinete em destaque" : "Em destaque · "+PARTS[selected].name}</span>
+      <span className="rounded-md border border-slate-700 px-2 py-1">Outras peças translúcidas</span>
+      <span className="rounded-md border border-slate-700 px-2 py-1">Gabinete em contorno</span>
     </div>}
     {rulerOpen && !guideActive && <ClearanceRuler gpu={gpu} chassis={chassis} cooler={cooler}
       initialAxis={selected==="cooler" ? "cooler" : "gpu"}/>}
@@ -433,7 +451,7 @@ export function VisualEnginePro({ gpu, chassis, cooler }: { gpu?: Part; chassis?
       </div>}
       <div className={"relative min-w-0 overflow-hidden rounded-xl border border-slate-800 bg-[#0d1629] "+(guideActive?"lg:order-1":"")}>
       <div className="h-[clamp(340px,100vw,470px)] md:h-[590px]">
-      <Canvas shadows camera={{position:[5.8,3.3,7.2],fov:40}} dpr={[1,1.6]} gl={{antialias:true}}>
+      <Canvas frameloop={inspectionLoop(mode,guideActive)} shadows camera={{position:[5.8,3.3,7.2],fov:40}} dpr={[1,1.6]} gl={{antialias:true}}>
         <Suspense fallback={null}>
           <Scene selected={selected} onPick={guideActive ? ()=>{} : pick} mode={mode}
             isolate={guideActive ? false : isolate} panel={panel} shroud={shroud} gpu={gpu} fit={fit}
