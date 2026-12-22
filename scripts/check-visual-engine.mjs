@@ -37,3 +37,24 @@ assert.notDeepEqual(placed(p, true, EXPLODED.gpu), p);
 assert.deepEqual(placed(p, true, EXPLODED.gpu),
   p.map((value, index) => value + EXPLODED.gpu[index]));
 console.log("Visual Engine mounts: coordinate, fit-envelope, and exploded-placement checks passed.");
+
+const { gpuFit, GPU_REAR, FAN_DEPTH, FRONT_FAN_SCALE } = m.exports;
+const rear = ANCHORS.pcieX16[0] + GPU_REAR;
+const front = ANCHORS.frontFans[0][0] - FAN_DEPTH * FRONT_FAN_SCALE / 2;
+const unitsPerMm = (front - rear) / 300;
+for (const [length, limit] of [[245,300], [300,300], [330,300], [321,285], [321,355]]) {
+  const fit = gpuFit(length, limit);
+  assert.equal(fit.clearance, limit - length);
+  assert.ok(rear + fit.body <= front + 1e-9, "Solid housing must stop before the fan");
+  assert.ok(Math.abs(rear + fit.body + fit.excess - front -
+    (length - limit) * (front - rear) / limit) < 1e-9, "Only the excess may cross the nominal limit");
+  assert.equal(fit.excess > 0, length > limit);
+}
+assert.ok(Math.abs(gpuFit(330,300).excess - 30 * unitsPerMm) < 1e-9);
+for (const bad of [0, -1, NaN, Infinity]) {
+  assert.equal(gpuFit(330,bad).clearance, null);
+  assert.equal(gpuFit(bad,300).clearance, null);
+}
+assert.equal(gpuFit(3000,100).clearance, -2900);
+assert.ok(gpuFit(3000,100).excess <= (front - rear) / 4);
+console.log("GPU fit: nominal clearance, front limit, overflow and unknown dimensions passed.");

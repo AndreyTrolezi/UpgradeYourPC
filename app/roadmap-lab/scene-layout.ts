@@ -58,3 +58,25 @@ export function inBounds([x, y, z]: Point3, epsilon = 0): boolean {
     Math.abs(y) <= SHOWCASE.height / 2 + epsilon &&
     Math.abs(z) <= SHOWCASE.depth / 2 + epsilon;
 }
+
+// Local X starts at the back edge of the generic GPU housing. Only the
+// longitudinal ratio is meaningful. The fan face represents the case limit.
+export const GPU_REAR = -.15;
+export const FAN_DEPTH = .09;
+export const FRONT_FAN_SCALE = .90;
+export const GPU_BODY = 2.46;
+const available = ANCHORS.frontFans[0][0] - FAN_DEPTH * FRONT_FAN_SCALE / 2
+  - ANCHORS.pcieX16[0] - GPU_REAR;
+
+export function gpuFit(length: number, limit: number) {
+  if (![length, limit].every(n => Number.isFinite(n) && n > 0)) {
+    return { body: GPU_BODY, excess: 0, clearance: null };
+  }
+  // Keep extreme custom values inside the diagram. Never truncate the mm result.
+  const ratio = length / limit;
+  return {
+    body: available * Math.min(1, Math.max(.5, ratio)),
+    excess: available * Math.min(.25, Math.max(0, ratio - 1)),
+    clearance: limit - length,
+  };
+}
