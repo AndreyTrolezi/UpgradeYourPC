@@ -53,3 +53,20 @@ assert.ok(laboratory.includes('analyzeBuild(build, availableParts)'),"Lab compat
 assert.ok(laboratory.includes('answerUpgradeQuestion(question, build, availableParts)'),"Lab assistant should include custom parts");
 assert.ok(laboratory.includes('<VisualEnginePro gpu={gpu}'),"3D experience must remain wired");
 console.log("Visual lab integration: signed-in routing, profile selection, custom parts and read-only GPU scenarios passed.");
+
+const { measureClearance } = mod.exports;
+const chassis = { specs: { gpuLength: 300, coolerHeight: 155 } };
+const card = length => ({ specs: { length } });
+assert.equal(measureClearance("gpu", card(245), chassis).gap, 55);
+assert.equal(measureClearance("gpu", card(330), chassis).gap, -30);
+assert.equal(measureClearance("cooler", { specs: { height: 155 } }, chassis).gap, 0);
+assert.equal(measureClearance("cooler", { specs: { height: 150.5 } }, chassis).gap, 4.5);
+assert.equal(measureClearance("cooler", { specs: { height: 160 } }, chassis).gap, -5);
+assert.equal(measureClearance("cooler", { specs: { coolerType: "AIO", height: 42 } }, chassis).gap, null);
+for (const value of [undefined, 0, -2, "245", Infinity, NaN]) {
+  assert.equal(measureClearance("gpu", card(value), chassis).gap, null);
+  assert.equal(measureClearance("gpu", card(245), { specs: { gpuLength: value } }).gap, null);
+}
+assert.equal(measureClearance("gpu", undefined, chassis).gap, null);
+assert.equal(measureClearance("cooler", { specs: { height: 155 } }, undefined).gap, null);
+console.log("Clearance ruler: GPU and cooler fit, overflow, exact limit, AIO and missing dimensions passed.");

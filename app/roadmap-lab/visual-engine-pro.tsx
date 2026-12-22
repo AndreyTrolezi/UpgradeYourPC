@@ -6,7 +6,9 @@ import { Suspense, useEffect, useMemo, useRef, useState, type ComponentRef, type
 import { ANCHORS, EXPLODED, SHOWCASE, FAN_DEPTH, FRONT_FAN_SCALE, GPU_BODY, GPU_REAR, gpuFit, placed, type Point3 } from "@/app/roadmap-lab/scene-layout";
 import type { Part } from "@/app/lib/types";
 import { CameraFrame, type ViewRequest } from "./camera-frame";
-import { Focus, Maximize, Minus, Plus } from "lucide-react";
+import { ClearanceRuler } from "./clearance-ruler";
+import { measureClearance } from "@/app/lib/visual-lab";
+import { Focus, Maximize, Minus, Plus, Ruler } from "lucide-react";
 import type { Group } from "three";
 import { assemblyGuideSteps, visibleAssemblyPart, type AssemblyGuideStep, type AssemblyPart, type AssemblyStepId } from "@/app/lib/assembly-guide";
 import { AssemblyGuideControls } from "@/app/roadmap-lab/assembly-guide-controls";
@@ -284,7 +286,8 @@ function Scene({ selected, onPick, mode, isolate, panel, shroud, gpu, fit, stren
   </>;
 }
 
-export function VisualEnginePro({ gpu, clearance }: { gpu?: Part; clearance?: { length: number; limit: number } }) {
+export function VisualEnginePro({ gpu, chassis, cooler }: { gpu?: Part; chassis?: Part; cooler?: Part }) {
+  const [rulerOpen, setRulerOpen] = useState(false);
   const [selected,setSelected]=useState<PartId>(gpu ? "gpu" : "motherboard");
   const [mode,setMode]=useState<Mode>("assembled");
   const [explosionStrength,setExplosionStrength]=useState(1);
@@ -371,8 +374,9 @@ export function VisualEnginePro({ gpu, clearance }: { gpu?: Part; clearance?: { 
       if(next.has(id))next.delete(id); else next.add(id);
       return next;
     });
-  const length=clearance?.length??0;
-  const limit=clearance?.limit??0;
+  const measurement = measureClearance("gpu", gpu, chassis);
+  const length = measurement.size ?? 0;
+  const limit = measurement.limit ?? 0;
   const fit = gpuFit(length, limit);
   const status = !gpu ? "Nenhuma placa de vídeo selecionada." :
     fit.clearance === null ? "Encaixe desconhecido. Faltam medidas cadastradas." :
@@ -392,6 +396,10 @@ export function VisualEnginePro({ gpu, clearance }: { gpu?: Part; clearance?: { 
           className={"rounded-lg border px-3 py-2 text-sm "+(mode===id?"border-cyan-400 bg-cyan-300/10 text-cyan-200":"border-slate-700 text-slate-300 hover:border-slate-500")}>
           {({assembled:"Montado",exploded:"Vista explodida",xray:"Raio-X",airflow:"Fluxo de ar"} as Record<Mode,string>)[id]}
         </button>)}
+      {!guideActive && <button type="button" aria-expanded={rulerOpen} onClick={()=>setRulerOpen(!rulerOpen)}
+        className="inline-flex items-center gap-2 rounded-lg border border-cyan-700 px-3 py-2 text-sm text-cyan-200 aria-expanded:bg-cyan-900/50">
+        <Ruler size={16} aria-hidden/> Régua de folgas
+      </button>}
       {!guideActive && <button type="button" onClick={startGuide}
         className="rounded-lg border border-emerald-500 bg-emerald-950/30 px-3 py-2 text-sm font-semibold text-emerald-200 hover:bg-emerald-950/60">
         Iniciar montagem guiada
@@ -415,6 +423,8 @@ export function VisualEnginePro({ gpu, clearance }: { gpu?: Part; clearance?: { 
       <span className="rounded-md border border-slate-700 px-2 py-1">Translúcido: outras peças</span>
       <span className="rounded-md border border-slate-700 px-2 py-1">Linhas: gabinete</span>
     </div>}
+    {rulerOpen && !guideActive && <ClearanceRuler gpu={gpu} chassis={chassis} cooler={cooler}
+      initialAxis={selected==="cooler" ? "cooler" : "gpu"}/>}
     <div className={guideActive ? "grid gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]" : ""}>
       {guideActive && <div className="min-w-0 lg:order-2">
         <AssemblyGuideControls steps={guideSteps} index={currentGuideIndex} checked={guideChecked}

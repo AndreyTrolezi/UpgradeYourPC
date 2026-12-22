@@ -31,8 +31,7 @@ export function RoadmapLab({ sourceBuild = defaultCurrentBuild, availableParts =
   const compatibility = useMemo(() => analyzeBuild(build, availableParts), [build, availableParts]);
   const gpu = availableParts.find(p => p.id === selectedGpu && p.category === "gpu");
   const chassis = availableParts.find(p => p.id === build.parts.case?.[0] && p.category === "case");
-  const gpuLength = typeof gpu?.specs.length === "number" && gpu.specs.length > 0 ? gpu.specs.length : 0;
-  const maxLength = typeof chassis?.specs.gpuLength === "number" && chassis.specs.gpuLength > 0 ? chassis.specs.gpuLength : 0;
+  const cooler = availableParts.find(p => p.id === build.parts.cooler?.[0] && p.category === "cooler");
   const steps = gpuInstallationManual(gpu);
   return <main className={embedded ? "text-slate-100" : "min-h-screen bg-slate-950 text-slate-100 p-6 md:p-10"}>
     <div className={"space-y-8 "+(embedded ? "" : "mx-auto max-w-5xl")}>
@@ -44,7 +43,7 @@ export function RoadmapLab({ sourceBuild = defaultCurrentBuild, availableParts =
       </div>
       <section className="rounded-2xl border border-slate-700 p-5 space-y-4"><h2 className="text-xl font-semibold">1. Compatibilidade</h2><label className="block text-sm" htmlFor="gpu">Simular placa de vídeo</label><select id="gpu" disabled={!interactive} className="w-full rounded-lg bg-slate-900 border border-slate-600 p-3" value={selectedGpu} onChange={e => setSelectedGpu(e.target.value)}><option value="">Sem GPU</option>{availableParts.filter(p => p.category === "gpu").map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select><p className="text-sm text-slate-400">Configuração: {sourceBuild.name}. O motor confere dados cadastrados; BIOS, dimensões internas e conectores desconhecidos exigem conferência no fabricante.</p><div className="space-y-2">{compatibility.checks.map(c => <div key={c.id} className="rounded-lg border border-slate-800 p-3"><span className={c.severity === "error" ? "text-red-300" : c.severity === "warning" ? "text-amber-300" : c.severity === "ok" ? "text-emerald-300" : "text-slate-300"}>{c.severity.toUpperCase()}</span><strong className="ml-2">{c.title}</strong><p className="text-sm text-slate-400">{c.detail}</p></div>)}</div></section>
       <section className="rounded-2xl border border-slate-700 p-5 space-y-4"><h2 className="text-xl font-semibold">2. Assistente de upgrades — versão local</h2><label htmlFor="question" className="block text-sm">Pergunta</label><input id="question" value={question} onChange={e => setQuestion(e.target.value)} className="w-full rounded-lg bg-slate-900 border border-slate-600 p-3"/><p>{answer.text}</p>{answer.checks.length > 0 && <ul className="list-disc pl-5 text-amber-200 text-sm">{answer.checks.map((c,i) => <li key={i}>{c}</li>)}</ul>}</section>
-      <Suspense fallback={<div className="rounded-xl border border-slate-700 p-8 text-slate-300">Carregando Visual Engine 3D...</div>}><VisualEnginePro gpu={gpu} clearance={{ length: gpuLength, limit: maxLength }} /></Suspense>
+      <Suspense fallback={<div className="rounded-xl border border-slate-700 p-8 text-slate-300">Carregando Visual Engine 3D...</div>}><VisualEnginePro gpu={gpu} chassis={chassis} cooler={cooler} /></Suspense>
       <details className="rounded-2xl border border-slate-700 p-5 group">
         <summary className="cursor-pointer font-semibold text-lg text-slate-200">
           Manual complementar: instalação de GPU (somente texto)
