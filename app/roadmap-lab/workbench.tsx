@@ -1,5 +1,5 @@
 "use client";
-import { lazy, Suspense, useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { catalog, defaultCurrentBuild } from "@/app/data/catalog";
 import { analyzeBuild } from "@/app/lib/compatibility";
@@ -9,11 +9,17 @@ import type { BuildConfig, Part } from "@/app/lib/types";
 import { simulateLabGpu } from "@/app/lib/visual-lab";
 const VisualEnginePro = lazy(() => import("@/app/roadmap-lab/visual-engine-pro").then(m => ({ default: m.VisualEnginePro })));
 
+// The server-rendered selector cannot dispatch React changes until hydration.
+const subscribe = () => () => {};
+const clientReady = () => true;
+const serverReady = () => false;
+
 export function RoadmapLab({ sourceBuild = defaultCurrentBuild, availableParts = catalog, embedded = false }: {
   sourceBuild?: BuildConfig;
   availableParts?: Part[];
   embedded?: boolean;
 }) {
+  const interactive = useSyncExternalStore(subscribe, clientReady, serverReady);
   const [question, setQuestion] = useState("Minha configuração é compatível?");
   const [selectedGpu, setSelectedGpu] = useState(sourceBuild.parts.gpu?.[0] ?? "");
   // A sandbox simulation: selecting a GPU must never edit the user's saved PC.
@@ -36,7 +42,7 @@ export function RoadmapLab({ sourceBuild = defaultCurrentBuild, availableParts =
         <p className="text-slate-400 mt-2">Experimente visualizações, tutoriais e trocas de GPU sem alterar sua configuração salva. O 3D é ilustrativo e não consulta preços ao vivo.</p>
         {embedded && <p className="mt-2 text-xs text-cyan-200">Visualizando {sourceBuild.name}. Alterações nesta tela são apenas simulações e não são salvas automaticamente.</p>}
       </div>
-      <section className="rounded-2xl border border-slate-700 p-5 space-y-4"><h2 className="text-xl font-semibold">1. Compatibilidade</h2><label className="block text-sm" htmlFor="gpu">Simular placa de vídeo</label><select id="gpu" className="w-full rounded-lg bg-slate-900 border border-slate-600 p-3" value={selectedGpu} onChange={e => setSelectedGpu(e.target.value)}><option value="">Sem GPU</option>{availableParts.filter(p => p.category === "gpu").map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select><p className="text-sm text-slate-400">Configuração: {sourceBuild.name}. O motor confere dados cadastrados; BIOS, dimensões internas e conectores desconhecidos exigem conferência no fabricante.</p><div className="space-y-2">{compatibility.checks.map(c => <div key={c.id} className="rounded-lg border border-slate-800 p-3"><span className={c.severity === "error" ? "text-red-300" : c.severity === "warning" ? "text-amber-300" : c.severity === "ok" ? "text-emerald-300" : "text-slate-300"}>{c.severity.toUpperCase()}</span><strong className="ml-2">{c.title}</strong><p className="text-sm text-slate-400">{c.detail}</p></div>)}</div></section>
+      <section className="rounded-2xl border border-slate-700 p-5 space-y-4"><h2 className="text-xl font-semibold">1. Compatibilidade</h2><label className="block text-sm" htmlFor="gpu">Simular placa de vídeo</label><select id="gpu" disabled={!interactive} className="w-full rounded-lg bg-slate-900 border border-slate-600 p-3" value={selectedGpu} onChange={e => setSelectedGpu(e.target.value)}><option value="">Sem GPU</option>{availableParts.filter(p => p.category === "gpu").map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select><p className="text-sm text-slate-400">Configuração: {sourceBuild.name}. O motor confere dados cadastrados; BIOS, dimensões internas e conectores desconhecidos exigem conferência no fabricante.</p><div className="space-y-2">{compatibility.checks.map(c => <div key={c.id} className="rounded-lg border border-slate-800 p-3"><span className={c.severity === "error" ? "text-red-300" : c.severity === "warning" ? "text-amber-300" : c.severity === "ok" ? "text-emerald-300" : "text-slate-300"}>{c.severity.toUpperCase()}</span><strong className="ml-2">{c.title}</strong><p className="text-sm text-slate-400">{c.detail}</p></div>)}</div></section>
       <section className="rounded-2xl border border-slate-700 p-5 space-y-4"><h2 className="text-xl font-semibold">2. Assistente de upgrades — versão local</h2><label htmlFor="question" className="block text-sm">Pergunta</label><input id="question" value={question} onChange={e => setQuestion(e.target.value)} className="w-full rounded-lg bg-slate-900 border border-slate-600 p-3"/><p>{answer.text}</p>{answer.checks.length > 0 && <ul className="list-disc pl-5 text-amber-200 text-sm">{answer.checks.map((c,i) => <li key={i}>{c}</li>)}</ul>}</section>
       <Suspense fallback={<div className="rounded-xl border border-slate-700 p-8 text-slate-300">Carregando Visual Engine 3D...</div>}><VisualEnginePro gpu={gpu} clearance={{ length: gpuLength, limit: maxLength }} /></Suspense>
       <details className="rounded-2xl border border-slate-700 p-5 group">
