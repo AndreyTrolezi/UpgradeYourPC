@@ -5,6 +5,8 @@ import { Edges, Line, OrbitControls } from "@react-three/drei";
 import { Suspense, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { ANCHORS, EXPLODED, SHOWCASE, FAN_DEPTH, FRONT_FAN_SCALE, GPU_BODY, GPU_REAR, gpuFit, placed, type Point3 } from "@/app/roadmap-lab/scene-layout";
 import type { Part } from "@/app/lib/types";
+import { CameraFrame, type ViewRequest } from "./camera-frame";
+import { Focus, Maximize, Minus, Plus } from "lucide-react";
 import type { Group } from "three";
 import { assemblyGuideSteps, visibleAssemblyPart, type AssemblyGuideStep, type AssemblyPart, type AssemblyStepId } from "@/app/lib/assembly-guide";
 import { AssemblyGuideControls } from "@/app/roadmap-lab/assembly-guide-controls";
@@ -30,10 +32,10 @@ type BoxProps = VisualProps & {
 function BoxPart({ id, position, size, color, selected, isolate, xray, onPick, opacity = 1, metallic = .3, outline = false }: BoxProps) {
   const presentation = presentPart(id, selected, xray ? "xray" : "assembled", isolate, opacity);
   if (!presentation.visible) return null;
-  return <mesh position={position} castShadow={presentation.depthWrite} receiveShadow
-    onClick={presentation.pickable ? (e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); onPick(id); } : undefined}>
+  return <mesh userData={{part:id}} position={position} castShadow={presentation.depthWrite} receiveShadow
+    onClick={presentation.pickable ? (e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); if(e.delta < 5) onPick(id); } : undefined}>
     <boxGeometry args={size}/>
-    <meshStandardMaterial color={color} metalness={metallic} roughness={.52}
+    <meshStandardMaterial color={color} emissive={selected===id && color!=="#ff334d" ? "#064459" : "#000000"} metalness={metallic} roughness={.52}
       transparent={presentation.opacity < 1} opacity={presentation.opacity} depthWrite={presentation.depthWrite}/>
     {selected === id && outline && <Edges color="#67e8f9" threshold={18}/>}
   </mesh>;
@@ -45,8 +47,8 @@ function Fan({ id, position, rotation = [0,0,0], scale = 1, visual }: {
   if (!presentation.visible) return null;
   const material = (color: string) => <meshStandardMaterial color={color} metalness={.45} roughness={.35}
     transparent={presentation.opacity < 1} opacity={presentation.opacity} depthWrite={presentation.depthWrite}/>;
-  return <group position={position} rotation={rotation} scale={scale}
-    onClick={presentation.pickable ? (e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); visual.onPick(id); } : undefined}>
+  return <group userData={{part:id}} position={position} rotation={rotation} scale={scale}
+    onClick={presentation.pickable ? (e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); if(e.delta < 5) visual.onPick(id); } : undefined}>
     {([[-.37,0,.07,.76],[.37,0,.07,.76],[0,.37,.76,.07],[0,-.37,.76,.07]] as const).map(([x,y,w,h],i)=>
       <mesh position={[x,y,0]} key={i}><boxGeometry args={[w,h,FAN_DEPTH]}/>{material(visual.selected === id ? "#67e8f9" : "#334155")}</mesh>)}
     <mesh><torusGeometry args={[.29,.025,10,36]}/>{material("#64748b")}</mesh>
@@ -204,7 +206,7 @@ function ExplodedGuides({ strength, gpuAvailable }: { strength: number; gpuAvail
 
 function CaseOutline({ visual, faint }: { visual: VisualProps; faint: boolean }) {
   if (visual.isolate && visual.selected !== "case") return null;
-  return <mesh position={[0,0,0]}>
+  return <mesh userData={{part:"case"}} position={[0,0,0]}>
     <boxGeometry args={[SHOWCASE.width, SHOWCASE.height, SHOWCASE.depth]}/>
     <meshBasicMaterial color="#0d1629" transparent opacity={0} depthWrite={false}/>
     <Edges color={visual.selected==="case" ? "#67e8f9" : (faint ? "#334155" : "#64748b")} threshold={15}/>
@@ -283,7 +285,7 @@ function Scene({ selected, onPick, mode, isolate, panel, shroud, gpu, fit, stren
 }
 
 export function VisualEnginePro({ gpu, clearance }: { gpu?: Part; clearance?: { length: number; limit: number } }) {
-  const [selected,setSelected]=useState<PartId>("gpu");
+  const [selected,setSelected]=useState<PartId>(gpu ? "gpu" : "motherboard");
   const [mode,setMode]=useState<Mode>("assembled");
   const [explosionStrength,setExplosionStrength]=useState(1);
   const [isolate,setIsolate]=useState(false);
@@ -305,19 +307,38 @@ export function VisualEnginePro({ gpu, clearance }: { gpu?: Part; clearance?: { 
     }
   },[guideActive,activeGuideStep?.id,hasGpu,selected]);
   const orbitRef = useRef<ComponentRef<typeof OrbitControls>>(null);
-  const cameraView = (position: Point3, target: Point3 = [0,0,0]) => {
+  const [view,setView] = useState<ViewRequest>({direction:[5.8,3.3,7.2]});
+  const cameraView = (direction: Point3) => setView({direction});
+  const overview = () => {
+    setIsolate(false);
+    cameraView(mode==="exploded" ? [10,6.2,17.4] : [5.8,3.3,7.2]);
+  };
+  const focusPart = (focus: PartId) => setView({
+    direction: focus==="psu" ? [2,-2,8] : [1.2,1.6,8], focus,
+  });
+  const pick = (id: PartId) => {
+    setSelected(id);
+    if (view.focus) focusPart(id);
+  };
+  useEffect(()=>{
+    if (!hasGpu && selected==="gpu" && !guideActive) {
+      setSelected("motherboard");
+      setView(previous=>({...previous,focus:undefined}));
+    }
+  },[hasGpu,selected,guideActive]);
+  const zoom = (factor:number) => {
     const orbit = orbitRef.current;
     if (!orbit) return;
-    orbit.object.position.set(...position);
-    orbit.target.set(...target);
+    const position = orbit.object.position;
+    const offset = position.clone().sub(orbit.target);
+    const distance = Math.max(orbit.minDistance,Math.min(orbit.maxDistance,offset.length()*factor));
+    position.copy(orbit.target).add(offset.setLength(distance));
     orbit.update();
   };
-  const explodeCamera = (strength: number) =>
-    cameraView([10,6.2,17.4+(strength-1)*10],[0,-1.15,1.05]);
   const switchMode = (next: Mode) => {
     setGuideActive(false);
     setMode(next);
-    if (next==="exploded") explodeCamera(explosionStrength);
+    if (next==="exploded") cameraView([10,6.2,17.4]);
     else cameraView([5.8,3.3,7.2]);
   };
   const goToGuideStep = (index: number) => {
@@ -350,11 +371,6 @@ export function VisualEnginePro({ gpu, clearance }: { gpu?: Part; clearance?: { 
       if(next.has(id))next.delete(id); else next.add(id);
       return next;
     });
-  const presetCamera = (position: Point3) => {
-    if (mode!=="exploded") return cameraView(position);
-    const factor=2.25+(explosionStrength-1)*.75;
-    cameraView([position[0]*factor,position[1]*factor-1.15,position[2]*factor+1.05],[0,-1.15,1.05]);
-  };
   const length=clearance?.length??0;
   const limit=clearance?.limit??0;
   const fit = gpuFit(length, limit);
@@ -388,11 +404,10 @@ export function VisualEnginePro({ gpu, clearance }: { gpu?: Part; clearance?: { 
         onChange={e=>{
           const value=Number(e.target.value);
           setExplosionStrength(value);
-          explodeCamera(value);
         }}
         className="accent-cyan-400 w-48" aria-valuetext={Math.round(explosionStrength*100)+"%"} />
       <span className="text-cyan-200 tabular-nums">{Math.round(explosionStrength*100)}%</span>
-      <button type="button" onClick={()=>explodeCamera(explosionStrength)}
+      <button type="button" onClick={()=>cameraView([10,6.2,17.4])}
         className="rounded-md border border-slate-700 px-3 py-1.5 hover:border-cyan-400">Enquadrar peças</button>
     </div>}
     {mode==="xray" && <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
@@ -406,15 +421,36 @@ export function VisualEnginePro({ gpu, clearance }: { gpu?: Part; clearance?: { 
           onIndex={goToGuideStep} onToggle={toggleGuideCheck}
           onReplay={()=>setGuideReplayKey(v=>v+1)} onClose={stopGuide}/>
       </div>}
-      <div className={"relative min-w-0 overflow-hidden rounded-xl border border-slate-800 bg-[#0d1629] h-[470px] md:h-[590px] "+(guideActive?"lg:order-1":"")}>
+      <div className={"relative min-w-0 overflow-hidden rounded-xl border border-slate-800 bg-[#0d1629] "+(guideActive?"lg:order-1":"")}>
+      <div className="h-[clamp(340px,100vw,470px)] md:h-[590px]">
       <Canvas shadows camera={{position:[5.8,3.3,7.2],fov:40}} dpr={[1,1.6]} gl={{antialias:true}}>
         <Suspense fallback={null}>
-          <Scene selected={selected} onPick={guideActive ? ()=>{} : setSelected} mode={mode}
+          <Scene selected={selected} onPick={guideActive ? ()=>{} : pick} mode={mode}
             isolate={guideActive ? false : isolate} panel={panel} shroud={shroud} gpu={gpu} fit={fit}
             strength={explosionStrength} guideStep={activeGuideStep} replayKey={guideReplayKey}/>
-          <OrbitControls ref={orbitRef} makeDefault target={[0,0,0]} enableDamping minDistance={4.0} maxDistance={40} maxPolarAngle={Math.PI*.90}/>
+          <OrbitControls ref={orbitRef} makeDefault enableDamping zoomSpeed={.8} maxPolarAngle={Math.PI*.90}/>
+          <CameraFrame controls={orbitRef} view={view} gpuId={gpu?.id}
+            strength={explosionStrength} isolated={isolate && !guideActive ? selected : undefined}/>
         </Suspense>
       </Canvas>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-1 border-t border-slate-700 bg-slate-900/80 p-2">
+        <span aria-live="polite" className="rounded-md border border-cyan-800 bg-slate-950/95 px-2 py-1 text-xs font-semibold text-cyan-200">
+          {PARTS[selected].name}
+        </span>
+        <div className="flex shrink-0 rounded-lg border border-slate-600 bg-slate-950/95 text-slate-100">
+          {([
+            ["Afastar", Minus, ()=>zoom(1.25)],
+            ["Aproximar", Plus, ()=>zoom(.8)],
+            ["Focar peça", Focus, ()=>focusPart(selected)],
+            ["Enquadrar tudo", Maximize, overview],
+          ] as const).map(([label,Icon,action])=>
+            <button key={label} type="button" aria-label={label} title={label} onClick={action}
+              className="grid size-10 place-items-center rounded-md hover:bg-cyan-900 focus-visible:ring-2 focus-visible:ring-cyan-300">
+              <Icon size={17} aria-hidden/>
+            </button>)}
+        </div>
+      </div>
       {gpu && fit.excess > 0 && mode !== "exploded" && (!isolate || selected === "gpu") &&
         (!activeGuideStep || visibleAssemblyPart(activeGuideStep,"gpu",true)) &&
         <p className="pointer-events-none absolute top-3 left-3 rounded-lg border border-rose-400/50 bg-slate-950/95 px-3 py-2 text-sm text-rose-200">
@@ -424,16 +460,16 @@ export function VisualEnginePro({ gpu, clearance }: { gpu?: Part; clearance?: { 
     </div>
     <div className="flex flex-wrap items-center gap-2 text-sm">
       <span className="text-slate-400 mr-1">Câmera:</span>
-      <button type="button" onClick={()=>presetCamera([5.8,3.3,7.2])} className="rounded-md border border-slate-700 px-3 py-1.5 hover:border-cyan-400">Isométrica</button>
-      <button type="button" onClick={()=>presetCamera([1.2,1.6,8])} className="rounded-md border border-slate-700 px-3 py-1.5 hover:border-cyan-400">Lateral aberta</button>
-      <button type="button" onClick={()=>presetCamera([7.5,1.4,3.3])} className="rounded-md border border-slate-700 px-3 py-1.5 hover:border-cyan-400">Frontal</button>
-      <button type="button" onClick={()=>presetCamera([2.2,-3.8,6.2])} className="rounded-md border border-slate-700 px-3 py-1.5 hover:border-cyan-400">Parte inferior</button>
+      <button type="button" onClick={()=>cameraView([5.8,3.3,7.2])} className="rounded-md border border-slate-700 px-3 py-1.5 hover:border-cyan-400">Isométrica</button>
+      <button type="button" onClick={()=>cameraView([1.2,1.6,8])} className="rounded-md border border-slate-700 px-3 py-1.5 hover:border-cyan-400">Lateral aberta</button>
+      <button type="button" onClick={()=>cameraView([7.5,1.4,3.3])} className="rounded-md border border-slate-700 px-3 py-1.5 hover:border-cyan-400">Frontal</button>
+      <button type="button" onClick={()=>cameraView([2.2,-3.8,6.2])} className="rounded-md border border-slate-700 px-3 py-1.5 hover:border-cyan-400">Parte inferior</button>
     </div>
     <div className="flex flex-wrap gap-2">
       {(["case","motherboard","gpu","cooler","ram","psu"] as PartId[]).map(id=>
-        <button key={id} type="button" disabled={guideActive} onClick={()=>setSelected(id)} aria-pressed={selected===id}
+        <button key={id} type="button" disabled={guideActive || (id==="gpu" && !gpu)} onClick={()=>pick(id)} aria-pressed={selected===id}
           title={guideActive ? "Durante o tutorial, selecione o passo desejado acima." : undefined}
-          className={"rounded-lg border px-3 py-2 text-sm "+(selected===id?"border-cyan-400 bg-cyan-300/10 text-cyan-200":"border-slate-700 hover:border-slate-500")+(guideActive?" opacity-50 cursor-not-allowed":"")}>{PARTS[id].name}</button>)}
+          className={"rounded-lg border px-3 py-2 text-sm disabled:opacity-50 "+(selected===id?"border-cyan-400 bg-cyan-300/10 text-cyan-200":"border-slate-700 hover:border-slate-500")+(guideActive?" opacity-50 cursor-not-allowed":"")}>{PARTS[id].name}</button>)}
     </div>
     {!guideActive && <div className="flex flex-wrap gap-3 text-sm">
       <label className="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" checked={isolate} onChange={e=>setIsolate(e.target.checked)}/> Isolar peça selecionada</label>
@@ -462,6 +498,6 @@ export function VisualEnginePro({ gpu, clearance }: { gpu?: Part; clearance?: { 
         <p className="text-xs text-amber-200 mt-2">Modelo genérico. O vermelho indica excesso nominal na montagem. Confirme as medidas reais e possíveis obstruções no gabinete.</p>
       </div>
     </div>
-    <p className="text-xs text-slate-400">Mouse: arrastar para girar • roda para zoom • clicar nas peças para inspecionar. Ventoinhas da GPU voltadas para baixo; fonte no compartimento inferior.</p>
+    <p className="text-xs text-slate-400">Arraste para girar. Use a roda, a pinça ou os botões de zoom. Selecione uma peça e use a mira para focar. Ventoinhas da GPU voltadas para baixo; fonte no compartimento inferior.</p>
   </section>;
 }
