@@ -3,7 +3,7 @@
 import { Canvas, ThreeEvent, useFrame } from "@react-three/fiber";
 import { Edges, Line, OrbitControls } from "@react-three/drei";
 import { Suspense, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from "react";
-import { ANCHORS, EXPLODED, SHOWCASE, placed, type Point3 } from "@/app/roadmap-lab/scene-layout";
+import { ANCHORS, EXPLODED, SHOWCASE, FAN_DEPTH, FRONT_FAN_SCALE, GPU_BODY, GPU_REAR, gpuFit, placed, type Point3 } from "@/app/roadmap-lab/scene-layout";
 import type { Part } from "@/app/lib/types";
 import type { Group } from "three";
 import { assemblyGuideSteps, visibleAssemblyPart, type AssemblyGuideStep, type AssemblyPart, type AssemblyStepId } from "@/app/lib/assembly-guide";
@@ -48,7 +48,7 @@ function Fan({ id, position, rotation = [0,0,0], scale = 1, visual }: {
   return <group position={position} rotation={rotation} scale={scale}
     onClick={presentation.pickable ? (e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); visual.onPick(id); } : undefined}>
     {([[-.37,0,.07,.76],[.37,0,.07,.76],[0,.37,.76,.07],[0,-.37,.76,.07]] as const).map(([x,y,w,h],i)=>
-      <mesh position={[x,y,0]} key={i}><boxGeometry args={[w,h,.09]}/>{material(visual.selected === id ? "#67e8f9" : "#334155")}</mesh>)}
+      <mesh position={[x,y,0]} key={i}><boxGeometry args={[w,h,FAN_DEPTH]}/>{material(visual.selected === id ? "#67e8f9" : "#334155")}</mesh>)}
     <mesh><torusGeometry args={[.29,.025,10,36]}/>{material("#64748b")}</mesh>
     {Array.from({ length: 7 },(_,i) => {
       const a = i * Math.PI * 2 / 7;
@@ -133,21 +133,27 @@ function Memory({ visual, exploded, strength }: { visual: VisualProps; exploded:
   </group>;
 }
 
-function GPU({ gpu, visual, exploded, strength }: { gpu?: Part; visual: VisualProps; exploded: boolean; strength: number }) {
+function GPU({ gpu, fit, visual, exploded, strength }: { gpu?: Part; fit: ReturnType<typeof gpuFit>; visual: VisualProps; exploded: boolean; strength: number }) {
   if(!gpu)return null;
+  // Exploded positions use fixed inspection envelopes. Keep the bracket and
+  // slot anchored and the fans circular when the installed housing changes.
+  const { body, excess } = exploded ? gpuFit(0, 0) : fit;
+  const scale = body / GPU_BODY;
+  const along = (x:number) => GPU_REAR + (x - GPU_REAR) * scale;
   const b = (pos:Point3,size:Point3,color:string,outline=false)=>
     <BoxPart key={pos.join(":")} {...visual} id="gpu" position={pos} size={size} color={color} metallic={.72} outline={outline}/>;
   return <group position={placed(ANCHORS.pcieX16,exploded,EXPLODED.gpu,strength)}>
-    {b([1.08,-.24,.53],[2.46,.37,.96],"#111827",true)}
-    {b([1.08,-.02,.53],[2.42,.065,.92],"#475569")}
-    {b([1.08,.02,.09],[1.70,.05,.18],"#0e7490")}
-    {b([1.08,.06,.02],[1.53,.035,.06],"#d6b250")}
+    {b([GPU_REAR+body/2,-.24,.53],[body,.37,.96],"#111827",true)}
+    {b([along(1.08),-.02,.53],[2.42*scale,.065,.92],"#475569")}
+    {b([along(1.08),.02,.09],[1.70*scale,.05,.18],"#0e7490")}
+    {b([along(1.08),.06,.02],[1.53*scale,.035,.06],"#d6b250")}
+    {excess > 0 && b([GPU_REAR+body+excess/2,-.24,.53],[excess,.37,.96],"#ff334d")}
     {b([-.18,-.21,.52],[.09,.55,1.10],"#94a3b8",true)}
     {[-.19,-.42,-.65].map(y=>b([-.24,y,.52],[.09,.05,.99],"#64748b"))}
     {[.52,1.65].map(x=>
-      <Fan key={x} id="gpu" position={[x,-.465,.52]} rotation={[Math.PI/2,0,0]} scale={.93} visual={visual}/>)}
-    {b([1.06,-.25,1.04],[2.38,.18,.045],"#334155")}
-    {b([1.61,-.01,.71],[.23,.10,.16],"#0f172a")}
+      <Fan key={x} id="gpu" position={[along(x),-.465,.52]} rotation={[Math.PI/2,0,0]} scale={.93*Math.min(1,scale)} visual={visual}/>)}
+    {b([along(1.06),-.25,1.04],[2.38*scale,.18,.045],"#334155")}
+    {b([along(1.61),-.01,.71],[.23,.10,.16],"#0f172a")}
   </group>;
 }
 function PSU({ visual, exploded, strength }: { visual: VisualProps; exploded: boolean; strength: number }) {
@@ -235,8 +241,8 @@ function GuideArrival({ part, active, stepId, replayKey, children }: {
   return <group ref={group}>{children}</group>;
 }
 
-function Scene({ selected, onPick, mode, isolate, panel, shroud, gpu, strength, guideStep, replayKey }: {
-  selected:PartId; onPick:(id:PartId)=>void; mode:Mode; isolate:boolean; panel:boolean; shroud:boolean; gpu?:Part; strength:number; guideStep?:AssemblyGuideStep|null; replayKey:number;
+function Scene({ selected, onPick, mode, isolate, panel, shroud, gpu, fit, strength, guideStep, replayKey }: {
+  selected:PartId; onPick:(id:PartId)=>void; mode:Mode; isolate:boolean; panel:boolean; shroud:boolean; gpu?:Part; fit:ReturnType<typeof gpuFit>; strength:number; guideStep?:AssemblyGuideStep|null; replayKey:number;
 }) {
   const exploded=mode==="exploded";
   const visual:VisualProps={selected,isolate,xray:mode==="xray",onPick};
@@ -262,13 +268,13 @@ function Scene({ selected, onPick, mode, isolate, panel, shroud, gpu, strength, 
       </GuideArrival>}
     {(!guideStep || visibleAssemblyPart(guideStep,"gpu",Boolean(gpu))) &&
       <GuideArrival part="gpu" active={guideStep?.arriving==="gpu"} stepId={guideStep?.id} replayKey={replayKey}>
-        <GPU gpu={gpu} visual={visual} exploded={exploded} strength={strength}/>
+        <GPU gpu={gpu} fit={fit} visual={visual} exploded={exploded} strength={strength}/>
       </GuideArrival>}
     {(!guideStep || visibleAssemblyPart(guideStep,"psu",Boolean(gpu))) &&
       <GuideArrival part="psu" active={guideStep?.arriving==="psu"} stepId={guideStep?.id} replayKey={replayKey}>
         <PSU visual={visual} exploded={exploded} strength={strength}/>
       </GuideArrival>}
-    {!exploded && ANCHORS.frontFans.map((p,i)=><Fan key={i} id="case" position={p} rotation={[0,-Math.PI/2,0]} scale={.90} visual={visual}/>)}
+    {!exploded && ANCHORS.frontFans.map((p,i)=><Fan key={i} id="case" position={p} rotation={[0,-Math.PI/2,0]} scale={FRONT_FAN_SCALE} visual={visual}/>)}
     {!exploded && <Fan id="case" position={ANCHORS.rearFan} rotation={[0,Math.PI/2,0]} scale={.78} visual={visual}/>}
     {mode==="exploded" && !isolate && <ExplodedGuides strength={strength} gpuAvailable={Boolean(gpu)}/>}
     {mode==="airflow" && !isolate && <Airflow/>}
@@ -351,10 +357,12 @@ export function VisualEnginePro({ gpu, clearance }: { gpu?: Part; clearance?: { 
   };
   const length=clearance?.length??0;
   const limit=clearance?.limit??0;
-  const status=!gpu ? "Nenhuma placa de vídeo selecionada." :
-    !length || !limit ? "Encaixe físico não confirmado: faltam medidas oficiais." :
-    length>limit ? "A GPU excede o comprimento máximo cadastrado para o gabinete." :
-    "Folga nominal cadastrada: "+(limit-length)+" mm. Não considera obstruções internas.";
+  const fit = gpuFit(length, limit);
+  const status = !gpu ? "Nenhuma placa de vídeo selecionada." :
+    fit.clearance === null ? "Encaixe desconhecido. Faltam medidas cadastradas." :
+    `GPU ${length} mm · limite ${limit} mm · ` + (fit.clearance < 0
+      ? `excede em ${-fit.clearance} mm.`
+      : `folga nominal de ${fit.clearance} mm.`);
   const current=PARTS[selected];
   return <section className="rounded-2xl border border-slate-700 bg-slate-950 p-5 md:p-6 space-y-4">
     <div className="flex flex-wrap items-start justify-between gap-3">
@@ -398,15 +406,20 @@ export function VisualEnginePro({ gpu, clearance }: { gpu?: Part; clearance?: { 
           onIndex={goToGuideStep} onToggle={toggleGuideCheck}
           onReplay={()=>setGuideReplayKey(v=>v+1)} onClose={stopGuide}/>
       </div>}
-      <div className={"min-w-0 overflow-hidden rounded-xl border border-slate-800 bg-[#0d1629] h-[470px] md:h-[590px] "+(guideActive?"lg:order-1":"")}>
+      <div className={"relative min-w-0 overflow-hidden rounded-xl border border-slate-800 bg-[#0d1629] h-[470px] md:h-[590px] "+(guideActive?"lg:order-1":"")}>
       <Canvas shadows camera={{position:[5.8,3.3,7.2],fov:40}} dpr={[1,1.6]} gl={{antialias:true}}>
         <Suspense fallback={null}>
           <Scene selected={selected} onPick={guideActive ? ()=>{} : setSelected} mode={mode}
-            isolate={guideActive ? false : isolate} panel={panel} shroud={shroud} gpu={gpu}
+            isolate={guideActive ? false : isolate} panel={panel} shroud={shroud} gpu={gpu} fit={fit}
             strength={explosionStrength} guideStep={activeGuideStep} replayKey={guideReplayKey}/>
           <OrbitControls ref={orbitRef} makeDefault target={[0,0,0]} enableDamping minDistance={4.0} maxDistance={40} maxPolarAngle={Math.PI*.90}/>
         </Suspense>
       </Canvas>
+      {gpu && fit.excess > 0 && mode !== "exploded" && (!isolate || selected === "gpu") &&
+        (!activeGuideStep || visibleAssemblyPart(activeGuideStep,"gpu",true)) &&
+        <p className="pointer-events-none absolute top-3 left-3 rounded-lg border border-rose-400/50 bg-slate-950/95 px-3 py-2 text-sm text-rose-200">
+          GPU excede o limite cadastrado em {length-limit} mm
+        </p>}
       </div>
     </div>
     <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -446,7 +459,7 @@ export function VisualEnginePro({ gpu, clearance }: { gpu?: Part; clearance?: { 
         <p className="text-xs font-semibold uppercase tracking-wider text-cyan-300">Verificação dimensional</p>
         <p className="text-sm mt-2">{status}</p>
         {mode==="airflow" && <p className="text-xs text-slate-400 mt-2"><span className="text-sky-300 font-semibold">Azul: entrada frontal.</span> <span className="text-orange-300 font-semibold">Laranja: saída traseira e superior.</span> Esquema ilustrativo, sem simulação de temperatura ou pressão.</p>}
-        <p className="text-xs text-amber-200 mt-2">A geometria é genérica e não prova compatibilidade física, elétrica ou térmica. Consulte medidas oficiais.</p>
+        <p className="text-xs text-amber-200 mt-2">Modelo genérico. O vermelho indica excesso nominal na montagem. Confirme as medidas reais e possíveis obstruções no gabinete.</p>
       </div>
     </div>
     <p className="text-xs text-slate-400">Mouse: arrastar para girar • roda para zoom • clicar nas peças para inspecionar. Ventoinhas da GPU voltadas para baixo; fonte no compartimento inferior.</p>
